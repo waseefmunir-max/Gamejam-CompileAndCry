@@ -199,12 +199,25 @@ loadSettings();
 function normalizeProgress(p){
   return DIFFS.map((_,d)=>LEVELS.map((_,i)=>{const old=p&&p[d]&&p[d][i];return{
     cleared:!!(old&&old.cleared),bestChain:Number.isFinite(old&&old.bestChain)?old.bestChain:0,
+    bestScore:Number.isFinite(old&&old.bestScore)?Math.max(0,Math.floor(old.bestScore)):0,
     ending:old&&typeof old.ending==="string"?old.ending:""};}));
 }
 let progress=normalizeProgress(null);
 function loadProgress(){try{progress=normalizeProgress(JSON.parse(localStorage.getItem("skybound_prog")));}catch(e){}}
 function saveProgress(){try{localStorage.setItem("skybound_prog",JSON.stringify(progress));}catch(e){}}
 loadProgress();
+function formatScore(value){return Math.max(0,Math.floor(Number(value)||0)).toLocaleString("en-US");}
+function recordPersonalBest(){
+  if(!hud||hud.scoreRecorded)return !!(hud&&hud.newBestScore);
+  hud.scoreRecorded=true;
+  if(hud.cheated||godly()){hud.newBestScore=false;return false;}
+  const record=progress[diffIdx][levelIdx];
+  const score=Math.max(0,Math.floor(Number(hud.score)||0));
+  const previous=Number.isFinite(record.bestScore)?record.bestScore:0;
+  hud.newBestScore=score>previous;
+  if(hud.newBestScore){record.bestScore=score;saveProgress();}
+  return hud.newBestScore;
+}
 function unlocked(i){return i===0||progress[diffIdx][i-1].cleared;}
 const SLOTS=10;
 function readSlots(){try{const s=JSON.parse(localStorage.getItem("skybound_slots"));if(Array.isArray(s)&&s.length===SLOTS)return s;}catch(e){}return new Array(SLOTS).fill(null);}
@@ -422,6 +435,7 @@ function newGame(){
   fx={parts:[],lightning:0,links:[],rings:[]};boss=null;
   wS={seq:L.weather,idx:0,cur:L.weather[0],next:L.weather[0],t:1,timer:15};
   hud={score:0,msg:"",msgT:0,deathReason:"",chain:0,bestChain:0,chainT:0,chainMaxT:4.2,chainTarget:null,
+    newBestScore:false,scoreRecorded:false,
     storyIndex:0,radio:null,radioT:0,radioQueue:[],radioTyped:0,narrator:null,narratorQueue:[],cheated:godOn,diedWave:0,diedPhase:-1};
   paused=false;buttons=[];sliders=[];for(let i=0;i<26;i++)seedGround(rand(0,H));
 }
@@ -872,7 +886,7 @@ function update(dt){
     }
   }else{
     P.deadT+=dt;if(engineGain)engineGain.gain.value=0;
-    if(P.deadT>1.6){state="gameover";buildButtons();}
+    if(P.deadT>1.6){recordPersonalBest();state="gameover";buildButtons();}
   }
 
   // SKYLINK timer: boss encounters lock earned firepower; missing/off-screen targets are replaced fairly
@@ -996,7 +1010,9 @@ function update(dt){
   ents.pbul=ents.pbul.filter(b=>!b.dead&&b.life>0&&b.y>-35&&b.x>-40&&b.x<W+40);
   for(const e of ents.enemies){
     if(e.wave&&e.hp>0&&e.type!=="relay"&&(e.y>H+90||e.x<-140||e.x>W+140)){
-      e.y=wrand(-135,-45);e.x=wrand(65,W-65);if("baseX" in e)e.baseX=e.x;if(e.type==="chaser"){e.vx=wrand(-30,30);e.vy=wrand(100,155);}
+      e.y=wrand(-135,-45);e.x=wrand(65,W-65);
+      if("baseX" in e)e.baseX=e.x;
+      if(e.type==="chaser"){e.vx=wrand(-30,30);e.vy=wrand(100,155);}
     }
   }
   ents.enemies=ents.enemies.filter(e=>e.hp>0&&(e.wave||e.type==="relay"||(e.y<H+90&&e.x>-120&&e.x<W+120)));
@@ -1116,12 +1132,14 @@ function update(dt){
 }
 function finishLevel(){
   state="complete";SFX.done();hud.radio=null;hud.radioQueue=[];hud.score+=500*DIFFS[diffIdx].scoreMult;
+  recordPersonalBest();
   if(!hud.cheated){const pr=progress[diffIdx][levelIdx];pr.cleared=true;pr.bestChain=Math.max(pr.bestChain||0,hud.bestChain);saveProgress();}
   try{localStorage.removeItem("skybound_auto");}catch(e){}buildButtons();
 }
 function beginFinalChoice(){state="finalchoice";paused=false;hud.radio=null;hud.radioQueue=[];ents.ebul=[];ents.enemies=[];ents.pickups=[];buttons=[];buildButtons();SFX.ending();}
 function resolveFinalChoice(choice){
-  world.finalChoice=choice;if(!hud.cheated){const pr=progress[diffIdx][9];pr.cleared=true;pr.bestChain=Math.max(pr.bestChain||0,hud.bestChain);pr.ending=choice;saveProgress();}
+  world.finalChoice=choice;recordPersonalBest();
+  if(!hud.cheated){const pr=progress[diffIdx][9];pr.cleared=true;pr.bestChain=Math.max(pr.bestChain||0,hud.bestChain);pr.ending=choice;saveProgress();}
   try{localStorage.removeItem("skybound_auto");}catch(e){}state="ending";buildButtons();SFX.ending();
 }
 
@@ -1230,8 +1248,22 @@ function draw(){
   if(state==="menu")drawMenu();
   if(state==="levels")drawLevels();
   if(state==="briefing")drawBriefing();
-  if(state==="complete"){const nxt=levelIdx<9,out=STORY[levelIdx].outro;drawPanel("MISSION COMPLETE","#5dd66b",[`${LEVELS[levelIdx].name} cleared${hud.cheated?"  [CHEATED]":""}`,`Score ${Math.floor(hud.score)} · Best chain x${hud.bestChain} · ${CATALYSTS[world.doctrine]?.short||"NO CATALYST"}`,`${out.speaker}: “${out.text}”`,nxt?"Next mission unlocked.":"THE FINAL CHAIN IS COMPLETE."]);}
-  if(state==="gameover")drawPanel("KILLED IN ACTION","#ff4040",[hud.deathReason,`Score ${Math.floor(hud.score)} · Best chain x${hud.bestChain}`,boss?"The boss remains…":`Wave ${Math.min(world.wave+1,Math.max(1,world.waves))} of ${Math.max(1,world.waves)}`]);
+  if(state==="complete"){
+    const nxt=levelIdx<9,out=STORY[levelIdx].outro,record=progress[diffIdx][levelIdx].bestScore||0;
+    const lines=[`${LEVELS[levelIdx].name} cleared${hud.cheated?"  [CHEATED]":""}`,`Score ${formatScore(hud.score)} · Personal best ${formatScore(record)}`];
+    if(hud.cheated)lines.push("CHEATED RUN — RECORD NOT SAVED");
+    else if(hud.newBestScore)lines.push("★ NEW HIGH SCORE!");
+    lines.push(`Best chain x${hud.bestChain} · ${CATALYSTS[world.doctrine]?.short||"NO CATALYST"}`,`${out.speaker}: “${out.text}”`,nxt?"Next mission unlocked.":"THE FINAL CHAIN IS COMPLETE.");
+    drawPanel("MISSION COMPLETE","#5dd66b",lines);
+  }
+  if(state==="gameover"){
+    const record=progress[diffIdx][levelIdx].bestScore||0;
+    const lines=[hud.deathReason,`Score ${formatScore(hud.score)} · Personal best ${formatScore(record)}`];
+    if(hud.cheated)lines.push("CHEATED RUN — RECORD NOT SAVED");
+    else if(hud.newBestScore)lines.push("★ NEW HIGH SCORE!");
+    lines.push(boss?"The boss remains…":`Wave ${Math.min(world.wave+1,Math.max(1,world.waves))} of ${Math.max(1,world.waves)}`);
+    drawPanel("KILLED IN ACTION","#ff4040",lines);
+  }
   if(state==="settings")drawSettings();if(state==="controls")drawControls();if(state==="god")drawGod();if(state==="slots")drawSlots();if(state==="finalchoice")drawFinalChoice();if(state==="ending")drawEnding();
   if(paused&&state==="playing")drawPause();
   if(noticeT>0){ctx.fillStyle="rgba(0,0,0,.66)";ctx.fillRect(W/2-240,H-52,480,27);txt(notice,W/2,H-34,13,"#ffe066","center");}
@@ -1544,7 +1576,7 @@ function endingData(){
 }
 function drawEnding(){
   const e=endingData(),t=performance.now()*.001;ctx.fillStyle="rgba(1,4,9,.60)";ctx.fillRect(0,0,W,H);for(let i=0;i<90;i++){const x=(i*173+t*7)%W,y=(i*97)%H;ctx.fillStyle=`rgba(190,230,255,${.08+(i%5)*.025})`;ctx.fillRect(x,y,1.4,1.4);}
-  drawMenuRaptor(W/2-120,222,.72,-.10,.82);drawMenuRaptor(W/2+120,224,.72,.10,.82);txt("ENDING",W/2,78,12,"#8199a8","center");txt(e.title,W/2,123,39,e.color,"center");drawCenteredParagraph(e.body,W/2,344,650,17,"#dce9ef",24);drawCenteredParagraph(`“${e.line}”`,W/2,442,610,18,e.color,24);for(const b of buttons)drawCinematicButton(b,e.color);
+  drawMenuRaptor(W/2-120,222,.72,-.10,.82);drawMenuRaptor(W/2+120,224,.72,.10,.82);txt("ENDING",W/2,78,12,"#8199a8","center");txt(e.title,W/2,123,39,e.color,"center");drawCenteredParagraph(e.body,W/2,344,650,17,"#dce9ef",24);drawCenteredParagraph(`“${e.line}”`,W/2,442,610,18,e.color,24);if(hud?.newBestScore)txt("★ NEW HIGH SCORE!",W/2,480,14,"#ffcf78","center");for(const b of buttons)drawCinematicButton(b,e.color);
 }
 function drawCinematicButton(b,color="#69e7ff"){
   const hov=hover(b),pulse=.5+.5*Math.sin(performance.now()*.006);ctx.save();if(hov){ctx.shadowBlur=18+pulse*7;ctx.shadowColor=color;}
@@ -1625,7 +1657,14 @@ function drawLevels(){
   for(const b of buttons){
     if(b.act==="back"){drawCinematicButton(b,"#69e7ff");continue;}
     const L=LEVELS[b.i],un=unlocked(b.i),pr=progress[diffIdx][b.i],hov=hover(b)&&un;ctx.fillStyle=un?(hov?"rgba(40,52,70,.95)":"rgba(16,22,30,.9)"):"rgba(10,12,16,.92)";ctx.fillRect(b.x,b.y,b.w,b.h);ctx.strokeStyle=un?(L.boss?"#ff5040":"#3c4a5c"):"#20242c";if(hov)ctx.strokeStyle="#ffb000";ctx.lineWidth=2;ctx.strokeRect(b.x,b.y,b.w,b.h);
-    if(un){txt(String(b.i+1).padStart(2,"0"),b.x+12,b.y+34,24,L.boss?"#ff5040":"#ffb000");if(L.boss)txt(L.boss==="ultimate"?"☠ FINAL":"☠ BOSS",b.x+62,b.y+30,11,"#ff8080");if(pr.cleared)txt("✔",b.x+b.w-24,b.y+30,18,"#5dd66b");txt(L.name,b.x+12,b.y+56,10,"#fff");wrap(STORY[b.i].title,b.x+12,b.y+75,b.w-22,9,"#8ea2b8");txt(pr.cleared?`BEST x${pr.bestChain||0}`:"READY",b.x+12,b.y+b.h-10,9,pr.cleared?"#5dd66b":"#c8b45a");}
+    if(un){
+      txt(String(b.i+1).padStart(2,"0"),b.x+12,b.y+34,24,L.boss?"#ff5040":"#ffb000");
+      if(L.boss)txt(L.boss==="ultimate"?"☠ FINAL":"☠ BOSS",b.x+62,b.y+30,11,"#ff8080");
+      if(pr.cleared)txt("✔",b.x+b.w-24,b.y+30,18,"#5dd66b");
+      txt(L.name,b.x+12,b.y+56,10,"#fff");wrap(STORY[b.i].title,b.x+12,b.y+75,b.w-22,9,"#8ea2b8");
+      txt(pr.bestScore>0?`PB ${formatScore(pr.bestScore)}`:"NO SCORE YET",b.x+12,b.y+b.h-23,8,pr.bestScore>0?"#69e7ff":"#607481");
+      txt(pr.cleared?`CHAIN x${pr.bestChain||0}`:"READY",b.x+12,b.y+b.h-10,9,pr.cleared?"#5dd66b":"#c8b45a");
+    }
     else{txt("🔒",b.x+b.w/2-10,b.y+52,26,"#4a5260");txt(`clear LV${b.i}`,b.x+b.w/2,b.y+82,9,"#5a6472","center");}
   }
 }
